@@ -50,7 +50,7 @@ python pdf_to_audiobook_edge.py book.pdf --voice en-US-GuyNeural --rate=-8% --pi
 For your test pages:
 
 ```bash
-python pdf_to_audiobook_edge.py "The_SPIN_Selling_Fieldbook_-_Neil_Rackham.pdf" --first-page 20 --last-page 25 --rate=-8% --overwrite
+python pdf_to_audiobook_edge.py "/path/to/book.pdf" --first-page 20 --last-page 25 --rate=-8% --overwrite
 ```
 
 The script writes:
