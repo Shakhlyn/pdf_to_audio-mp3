@@ -8,12 +8,98 @@ import asyncio
 import re
 import shutil
 import subprocess
+import textwrap
 from pathlib import Path
 
-from pdf_to_audiobook_free import extract_text, safe_filename, split_into_chunks
+from pypdf import PdfReader
 
 
 DEFAULT_VOICE = "en-US-GuyNeural"
+
+
+def extract_text(pdf_path: Path, first_page: int | None, last_page: int | None) -> str:
+    reader = PdfReader(str(pdf_path))
+    total_pages = len(reader.pages)
+    start = 0 if first_page is None else max(first_page - 1, 0)
+    stop = total_pages if last_page is None else min(last_page, total_pages)
+
+    pages: list[str] = []
+    for page_number in range(start, stop):
+        text = reader.pages[page_number].extract_text() or ""
+        text = clean_page_text(text)
+        if text:
+            pages.append(text)
+
+    return "\n\n".join(pages)
+
+
+def clean_page_text(text: str) -> str:
+    text = text.replace("\x00", "")
+    text = re.sub(r"-\n(?=[a-z])", "", text)
+    text = re.sub(r"(?<![.!?:;])\n(?!\n)", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    return text.strip()
+
+
+def split_into_chunks(text: str, max_chars: int) -> list[str]:
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    chunks: list[str] = []
+    current = ""
+
+    for paragraph in paragraphs:
+        if len(paragraph) > max_chars:
+            if current:
+                chunks.append(current.strip())
+                current = ""
+            chunks.extend(split_long_paragraph(paragraph, max_chars))
+            continue
+
+        candidate = f"{current}\n\n{paragraph}".strip() if current else paragraph
+        if len(candidate) <= max_chars:
+            current = candidate
+        else:
+            chunks.append(current.strip())
+            current = paragraph
+
+    if current:
+        chunks.append(current.strip())
+
+    return chunks
+
+
+def split_long_paragraph(paragraph: str, max_chars: int) -> list[str]:
+    sentences = re.split(r"(?<=[.!?])\s+", paragraph)
+    chunks: list[str] = []
+    current = ""
+
+    for sentence in sentences:
+        if len(sentence) > max_chars:
+            if current:
+                chunks.append(current.strip())
+                current = ""
+            chunks.extend(textwrap.wrap(sentence, width=max_chars, break_long_words=False))
+            continue
+
+        candidate = f"{current} {sentence}".strip() if current else sentence
+        if len(candidate) <= max_chars:
+            current = candidate
+        else:
+            chunks.append(current.strip())
+            current = sentence
+
+    if current:
+        chunks.append(current.strip())
+
+    return chunks
+
+
+
+def safe_filename(value: str) -> str:
+    value = re.sub(r"[^A-Za-z0-9._ -]+", "", value).strip()
+    value = re.sub(r"\s+", "_", value)
+    return value or "audiobook"
+
 
 
 async def list_voices(locale_filter: str | None) -> None:
