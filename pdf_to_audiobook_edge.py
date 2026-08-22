@@ -69,7 +69,7 @@ def split_into_chunks(text: str, max_chars: int) -> list[str]:
 
 
 def split_long_paragraph(paragraph: str, max_chars: int) -> list[str]:
-    sentences = re.split(r"(?<=[.!?])\s+", paragraph)
+    sentences = re.split(r"(?<=[.!?।॥])\s+", paragraph)
     chunks: list[str] = []
     current = ""
 
@@ -96,7 +96,7 @@ def split_long_paragraph(paragraph: str, max_chars: int) -> list[str]:
 
 
 def safe_filename(value: str) -> str:
-    value = re.sub(r"[^A-Za-z0-9._ -]+", "", value).strip()
+    value = re.sub(r'[\\/:*?"<>|]+', "", value).strip()
     value = re.sub(r"\s+", "_", value)
     return value or "audiobook"
 
