@@ -13,11 +13,19 @@ from pathlib import Path
 
 from pypdf import PdfReader
 
+import pdf_ocr
 
 DEFAULT_VOICE = "en-US-GuyNeural"
 
 
-def extract_text(pdf_path: Path, first_page: int | None, last_page: int | None) -> str:
+def extract_text(
+    pdf_path: Path,
+    first_page: int | None,
+    last_page: int | None,
+    use_ocr: bool = True,
+    ocr_lang: str = "eng",
+    ocr_dpi: int = 300,
+) -> str:
     reader = PdfReader(str(pdf_path))
     total_pages = len(reader.pages)
     start = 0 if first_page is None else max(first_page - 1, 0)
@@ -27,6 +35,13 @@ def extract_text(pdf_path: Path, first_page: int | None, last_page: int | None) 
     for page_number in range(start, stop):
         text = reader.pages[page_number].extract_text() or ""
         text = clean_page_text(text)
+        if not text and use_ocr:
+            print(f"Page {page_number + 1} has no text layer, running OCR...")
+            try:
+                text = clean_page_text(pdf_ocr.ocr_page(pdf_path, page_number, ocr_lang, ocr_dpi))
+            except pdf_ocr.OcrUnavailable as error:
+                print(f"OCR unavailable, skipping remaining pages without a text layer: {error}")
+                use_ocr = False
         if text:
             pages.append(text)
 
@@ -229,6 +244,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-chars", type=int, default=1800)
     parser.add_argument("--first-page", type=int, help="1-based first page to include.")
     parser.add_argument("--last-page", type=int, help="1-based last page to include.")
+    parser.add_argument(
+        "--no-ocr",
+        action="store_true",
+        help="Don't OCR pages with no extractable text (OCR runs automatically otherwise; "
+        "requires pytesseract, pdf2image, tesseract-ocr, poppler-utils).",
+    )
+    parser.add_argument("--ocr-lang", default="eng", help="Tesseract language code, e.g. eng, ben.")
+    parser.add_argument("--ocr-dpi", type=int, default=300, help="DPI used to rasterize pages for OCR.")
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--list-voices", action="store_true")
     parser.add_argument("--locale", default="en-US", help="Locale filter for --list-voices.")
@@ -251,9 +274,16 @@ async def async_main() -> None:
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     print("Extracting PDF text...")
-    text = extract_text(args.pdf, args.first_page, args.last_page)
+    text = extract_text(
+        args.pdf,
+        args.first_page,
+        args.last_page,
+        use_ocr=not args.no_ocr,
+        ocr_lang=args.ocr_lang,
+        ocr_dpi=args.ocr_dpi,
+    )
     if not text:
-        raise SystemExit("No extractable text found. This PDF may need OCR first.")
+        raise SystemExit("No extractable text found, even after OCR.")
 
     text_path = args.output_dir / "extracted_text.txt"
     text_path.write_text(text, encoding="utf-8")

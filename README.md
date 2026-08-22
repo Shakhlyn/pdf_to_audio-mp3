@@ -67,7 +67,25 @@ python pdf_to_audiobook_edge.py book.pdf --voice en-US-AriaNeural --no-combine
 python pdf_to_audiobook_edge.py book.pdf --instructions "Narrate like a calm nonfiction audiobook."
 ```
 
-If the script says no extractable text was found, the PDF is probably scanned images and needs OCR first.
+### Scanned PDFs (OCR)
+
+If a page has no text layer (scanned pages/images), the script automatically OCRs it via `pdf_ocr.py` — no flag needed. This requires:
+
+```bash
+sudo apt install tesseract-ocr poppler-utils
+pip install pytesseract pdf2image
+```
+
+If those aren't installed, the script prints a warning and falls back to skipping pages with no text layer, instead of failing the whole run.
+
+OCR defaults to English (`--ocr-lang eng`). For Bengali scans, install the language pack and pass `--ocr-lang ben`:
+
+```bash
+sudo apt install tesseract-ocr-ben
+python pdf_to_audiobook_edge.py "/path/to/boi.pdf" --ocr-lang ben
+```
+
+`--ocr-dpi` (default `300`) controls the rasterization resolution used before OCR; raise it if recognition quality is poor on small text. OCR only runs on pages where `pypdf` finds no text, so mixed PDFs (some real text pages, some scanned) work without OCR-ing every page. Pass `--no-ocr` to disable OCR entirely.
 
 ## Bengali Books
 
@@ -100,7 +118,7 @@ python pdf_to_audiobook_edge.py "/path/to/boi.pdf" --first-page 5 --last-page 10
 
 ### Things to watch for with Bengali PDFs
 
-- **No extractable text / gibberish output.** Many Bengali PDFs, especially older or scanned ones, embed text using custom glyph-mapped fonts instead of proper Unicode. `extract_text` in `pdf_to_audiobook_edge.py` relies on `pypdf`'s text layer, so if a page has no real Unicode text layer, you'll get the "no extractable text found" error, or extracted text that looks like mojibake. In that case the PDF needs OCR first (e.g. Tesseract with the `ben` language pack) before this script can read it.
+- **No extractable text / gibberish output.** Many Bengali PDFs, especially older or scanned ones, embed text using custom glyph-mapped fonts instead of proper Unicode. `extract_text` in `pdf_to_audiobook_edge.py` relies on `pypdf`'s text layer, so a page with no real Unicode text layer falls back to [OCR](#scanned-pdfs-ocr) automatically. Pass `--ocr-lang ben` (and install the `ben` Tesseract language pack) so OCR recognizes Bengali correctly. If the page has a Unicode text layer but it's just wrong (glyph-mapped fonts decoding to mojibake), OCR won't fix that — you'll still get gibberish, since `pypdf` did technically extract "text".
 - **Check `edge_output/extracted_text.txt` before generating audio.** Since Bengali PDFs are more prone to broken text extraction than English ones, open this file first to confirm the extracted text actually reads as correct Bengali before spending time on TTS generation.
 - **Sentence breaks use `।` (dari), not periods.** The script splits long paragraphs on `.`, `!`, `?`, `।`, and `॥`, so natural Bengali sentence endings are respected when chunking text for narration.
 - **Mixed-script text (Bengali + English/numbers)** in the same PDF is fine; edge-tts's Bengali voices generally handle embedded English words and digits reasonably well, but pronunciation quality can vary.
