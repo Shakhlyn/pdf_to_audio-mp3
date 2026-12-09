@@ -2,7 +2,28 @@
 
 Create narrated MP3 audiobook files from a PDF you are allowed to convert for personal use.
 
-Keep `pdf_to_audiobook_edge.py`. It is the only script this repo needs.
+Run `pdf_to_audiobook_edge.py`. `pdf_ocr.py` and `kokoro_engine.py` are helpers it imports.
+
+## Online or offline
+
+| | Online (default) | Offline (`--engine kokoro`) |
+|---|---|---|
+| Voices | Microsoft Edge neural voices | Kokoro, runs on your CPU |
+| Privacy | **Your PDF text is sent to Microsoft** | Nothing leaves your machine |
+| Languages | Many, including Bengali | English (US/UK) plus es, fr, hi, it, ja, pt-br, zh. **No Bengali** |
+| Needs | Internet | One-time ~115 MB model download |
+
+Before an online run, the script warns that the text will go to Microsoft and asks you to confirm. If you say no, it offers to run offline instead. If you say no again, it exits without sending anything. Pass `--yes` (`-y`) to skip the prompt, for example in scripts. Without a terminal and without `--yes`, it exits instead of waiting for an answer.
+
+Offline setup:
+
+```bash
+pip install kokoro-onnx soundfile
+python pdf_to_audiobook_edge.py --engine kokoro --list-voices --locale ''
+python pdf_to_audiobook_edge.py book.pdf --engine kokoro --voice bf_emma --rate=-5%
+```
+
+With Kokoro, `--rate` becomes a speed multiplier (`-5%` gives 0.95; allowed range -50% to +100%). `--pitch` and `--volume` are ignored. The default voice is `af_heart`. If you pass an online voice name such as `en-US-GuyNeural`, the script switches to `af_heart` and tells you. Bengali books are refused before any audio is generated.
 
 ## Setup
 

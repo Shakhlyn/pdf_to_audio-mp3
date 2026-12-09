@@ -8,14 +8,81 @@ import asyncio
 import re
 import shutil
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
 from pypdf import PdfReader
 
+import kokoro_engine
 import pdf_ocr
 
 DEFAULT_VOICE = "en-US-GuyNeural"
+
+PRIVACY_WARNING = """\
+WARNING: online mode sends the text of your PDF to Microsoft's servers
+for speech synthesis. Once sent, it is out of your control. Don't use
+online mode for private or confidential documents.
+Use --engine kokoro to convert entirely on this machine instead."""
+
+BENGALI_REFUSAL = (
+    "The offline engine (Kokoro) can't read Bengali. "
+    "Run without --engine kokoro to use the online engine."
+)
+
+
+def ask_yes_no(question: str) -> bool:
+    try:
+        answer = input(f"{question} [y/N]: ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return answer.strip().lower() in {"y", "yes"}
+
+
+def confirm_engine(engine: str, assume_yes: bool) -> str:
+    """Show the privacy warning for online mode and return the engine to use, or exit."""
+    if engine == "kokoro" or assume_yes:
+        return engine
+
+    if not sys.stdin.isatty():
+        raise SystemExit(
+            PRIVACY_WARNING
+            + "\n\nNo terminal to confirm in. Pass --yes to accept online mode, "
+            "or --engine kokoro to stay offline."
+        )
+
+    print(PRIVACY_WARNING)
+    print()
+    if ask_yes_no("I understand. Continue online?"):
+        return "edge"
+    if ask_yes_no("Run offline with Kokoro instead?"):
+        return "kokoro"
+    raise SystemExit("Cancelled. Nothing was sent.")
+
+
+def bengali_requested(voice: str | None, ocr_lang: str) -> bool:
+    return (voice or "").lower().startswith("bn-") or "ben" in ocr_lang.split("+")
+
+
+def is_mostly_bengali(text: str) -> bool:
+    letters = [char for char in text if char.isalpha()]
+    if not letters:
+        return False
+    bengali = sum(1 for char in letters if "ঀ" <= char <= "৿")
+    return bengali / len(letters) > 0.2
+
+
+def resolve_kokoro_voice(voice: str | None) -> str:
+    if voice is None:
+        return kokoro_engine.DEFAULT_VOICE
+    if not kokoro_engine.looks_like_kokoro_voice(voice):
+        print(
+            f"Note: {voice} is an online voice; using Kokoro voice "
+            f"{kokoro_engine.DEFAULT_VOICE} instead."
+        )
+        return kokoro_engine.DEFAULT_VOICE
+    return voice
 
 
 def extract_text(
@@ -237,7 +304,23 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("pdf", nargs="?", type=Path, help="Path to the PDF file.")
     parser.add_argument("-o", "--output-dir", type=Path, default=Path("edge_output"))
     parser.add_argument("--title", default="audiobook", help="Output audiobook title.")
-    parser.add_argument("--voice", default=DEFAULT_VOICE)
+    parser.add_argument(
+        "--engine",
+        choices=["edge", "kokoro"],
+        default="edge",
+        help="edge: online Microsoft voices (default, text is sent to Microsoft). "
+        "kokoro: offline, nothing leaves this machine (English and a few other languages, no Bengali).",
+    )
+    parser.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        help="Skip the privacy prompt and accept that online mode sends the text to Microsoft.",
+    )
+    parser.add_argument(
+        "--voice",
+        help=f"Voice name. Default: {DEFAULT_VOICE} (edge) or {kokoro_engine.DEFAULT_VOICE} (kokoro).",
+    )
     parser.add_argument("--rate", type=parse_percent, default="-5%", help="Use equals for negative values, e.g. --rate=-8%%.")
     parser.add_argument("--pitch", type=parse_hertz, default="+0Hz", help="Use equals for negative values, e.g. --pitch=-2Hz.")
     parser.add_argument("--volume", type=parse_percent, default="+0%", help="Use equals for negative values, e.g. --volume=-5%%.")
@@ -263,13 +346,38 @@ async def async_main() -> None:
     args = parse_args()
 
     if args.list_voices:
-        await list_voices(args.locale)
+        if args.engine == "kokoro":
+            try:
+                kokoro_engine.list_voices(args.locale)
+            except kokoro_engine.KokoroUnavailable as error:
+                raise SystemExit(str(error)) from error
+        else:
+            await list_voices(args.locale)
         return
 
     if not args.pdf:
         raise SystemExit("Pass a PDF path, or use --list-voices.")
     if not args.pdf.exists():
         raise SystemExit(f"PDF not found: {args.pdf}")
+
+    engine = confirm_engine(args.engine, args.yes)
+
+    if engine == "kokoro":
+        if bengali_requested(args.voice, args.ocr_lang):
+            raise SystemExit(BENGALI_REFUSAL)
+        try:
+            kokoro_engine.check_installed()
+        except kokoro_engine.KokoroUnavailable as error:
+            raise SystemExit(str(error)) from error
+        voice = resolve_kokoro_voice(args.voice)
+        try:
+            speed = kokoro_engine.rate_to_speed(args.rate)
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
+        if args.pitch != "+0Hz" or args.volume != "+0%":
+            print("Note: --pitch and --volume only apply to the online engine; ignoring them.")
+    else:
+        voice = args.voice or DEFAULT_VOICE
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -288,18 +396,33 @@ async def async_main() -> None:
     text_path = args.output_dir / "extracted_text.txt"
     text_path.write_text(text, encoding="utf-8")
 
+    if engine == "kokoro" and is_mostly_bengali(text):
+        raise SystemExit(BENGALI_REFUSAL)
+
     chunks = split_into_chunks(text, args.max_chars)
     print(f"Prepared {len(chunks)} audio chunks.")
 
-    part_paths = await synthesize_chunks(
-        chunks=chunks,
-        output_dir=args.output_dir,
-        voice=args.voice,
-        rate=args.rate,
-        pitch=args.pitch,
-        volume=args.volume,
-        overwrite=args.overwrite,
-    )
+    if engine == "kokoro":
+        try:
+            part_paths = kokoro_engine.synthesize_chunks(
+                chunks=chunks,
+                output_dir=args.output_dir,
+                voice=voice,
+                speed=speed,
+                overwrite=args.overwrite,
+            )
+        except kokoro_engine.KokoroUnavailable as error:
+            raise SystemExit(str(error)) from error
+    else:
+        part_paths = await synthesize_chunks(
+            chunks=chunks,
+            output_dir=args.output_dir,
+            voice=voice,
+            rate=args.rate,
+            pitch=args.pitch,
+            volume=args.volume,
+            overwrite=args.overwrite,
+        )
 
     playlist_path = write_playlist(part_paths, args.output_dir)
     print(f"Wrote playlist: {playlist_path}")

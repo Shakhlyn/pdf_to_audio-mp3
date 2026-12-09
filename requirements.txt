@@ -1,6 +1,11 @@
 pypdf>=4.0.0
 edge-tts>=7.0.0
 
+# Optional, only needed for --engine kokoro (offline). The model files
+# (~115 MB) download once to ~/.cache/kokoro-onnx/ on first use:
+# kokoro-onnx>=0.4.0
+# soundfile>=0.13.0
+
 # Optional, only needed for --ocr (also requires the tesseract-ocr and
 # poppler-utils system packages):
 # pytesseract>=0.3.10
