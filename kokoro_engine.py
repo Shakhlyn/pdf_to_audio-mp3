@@ -7,6 +7,8 @@ import re
 import urllib.request
 from pathlib import Path
 
+import parts
+
 DEFAULT_VOICE = "af_heart"
 MIN_SPEED = 0.5
 MAX_SPEED = 2.0
@@ -97,40 +99,44 @@ def list_voices(locale_filter: str | None) -> None:
         print(f"{voice}  ({language})")
 
 
+def check_voice(voice: str) -> None:
+    """Fail fast on a mistyped voice, before any PDF work. Reads only the small voices file."""
+    import numpy
+
+    _, voices_path = ensure_models()
+    with numpy.load(voices_path) as voices:
+        known = set(voices.files)
+    if voice not in known:
+        close = sorted(name for name in known if name[:2] == voice[:2]) or sorted(known)
+        raise ValueError(
+            f"Unknown Kokoro voice: {voice}. Some options: {', '.join(close[:8])}. "
+            "See all with: --engine kokoro --list-voices --locale ''"
+        )
+
+
 def synthesize_chunks(
     chunks: list[str],
-    output_dir: Path,
+    part_paths: list[Path],
     voice: str,
     speed: float,
     overwrite: bool,
-) -> list[Path]:
+) -> None:
     import soundfile
 
     kokoro = load_kokoro()
-    if voice not in kokoro.get_voices():
-        raise SystemExit(
-            f"Unknown Kokoro voice: {voice}. "
-            "See the options with: --engine kokoro --list-voices --locale ''"
-        )
     language = voice_language(voice)
 
-    parts_dir = output_dir / "parts"
-    parts_dir.mkdir(parents=True, exist_ok=True)
-    part_paths: list[Path] = []
-
-    for index, chunk in enumerate(chunks, start=1):
-        part_path = parts_dir / f"part_{index:04d}.mp3"
-        part_paths.append(part_path)
-
-        if part_path.exists() and not overwrite:
+    for index, (chunk, part_path) in enumerate(zip(chunks, part_paths), start=1):
+        if parts.is_done(part_path) and not overwrite:
             print(f"Skipping existing {part_path}")
             continue
 
         print(f"Generating {part_path.name} offline ({index}/{len(chunks)}, {len(chunk)} chars)")
         samples, sample_rate = kokoro.create(chunk, voice=voice, speed=speed, lang=language)
-        soundfile.write(str(part_path), samples, sample_rate, format="MP3")
-
-        if not part_path.exists() or part_path.stat().st_size == 0:
-            raise SystemExit(f"TTS failed to write audio: {part_path}")
-
-    return part_paths
+        temp_path = parts.temp_path(part_path)
+        try:
+            soundfile.write(str(temp_path), samples, sample_rate, format="MP3")
+        except Exception:
+            temp_path.unlink(missing_ok=True)
+            raise
+        parts.finish(part_path)

@@ -1,5 +1,5 @@
 pypdf>=4.0.0
-edge-tts>=7.0.0
+edge-tts>=7.4.2
 
 # Optional, only needed for --engine kokoro (offline). The model files
 # (~115 MB) download once to ~/.cache/kokoro-onnx/ on first use:

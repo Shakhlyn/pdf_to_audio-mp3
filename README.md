@@ -76,7 +76,7 @@ python pdf_to_audiobook_edge.py "/path/to/book.pdf" --first-page 20 --last-page 
 
 The script writes:
 
-- `edge_output/parts/part_0001.mp3`, `part_0002.mp3`, etc.
+- `edge_output/parts/part_0001_<id>.mp3`, `part_0002_<id>.mp3`, etc. The `<id>` comes from the part's text and voice settings, so rerunning the same command resumes where it stopped, while changing the engine, voice, rate or page range makes new parts instead of reusing mismatched ones.
 - `edge_output/audiobook.m3u`, a playlist for the parts.
 - `edge_output/Book_Title.mp3`, if `ffmpeg` is installed.
 

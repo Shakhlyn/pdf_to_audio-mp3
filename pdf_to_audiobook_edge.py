@@ -15,6 +15,7 @@ from pathlib import Path
 from pypdf import PdfReader
 
 import kokoro_engine
+import parts
 import pdf_ocr
 
 DEFAULT_VOICE = "en-US-GuyNeural"
@@ -202,27 +203,20 @@ async def list_voices(locale_filter: str | None) -> None:
 
 async def synthesize_chunks(
     chunks: list[str],
-    output_dir: Path,
+    part_paths: list[Path],
     voice: str,
     rate: str,
     pitch: str,
     volume: str,
     overwrite: bool,
-) -> list[Path]:
+) -> None:
     try:
         import edge_tts
     except ModuleNotFoundError as error:
         raise SystemExit("Install edge-tts first: pip install edge-tts") from error
 
-    parts_dir = output_dir / "parts"
-    parts_dir.mkdir(parents=True, exist_ok=True)
-    part_paths: list[Path] = []
-
-    for index, chunk in enumerate(chunks, start=1):
-        part_path = parts_dir / f"part_{index:04d}.mp3"
-        part_paths.append(part_path)
-
-        if part_path.exists() and not overwrite:
+    for index, (chunk, part_path) in enumerate(zip(chunks, part_paths), start=1):
+        if parts.is_done(part_path) and not overwrite:
             print(f"Skipping existing {part_path}")
             continue
 
@@ -234,12 +228,16 @@ async def synthesize_chunks(
             pitch=pitch,
             volume=volume,
         )
-        await communicate.save(str(part_path))
-
-        if not part_path.exists() or part_path.stat().st_size == 0:
-            raise SystemExit(f"TTS failed to write audio: {part_path}")
-
-    return part_paths
+        temp_path = parts.temp_path(part_path)
+        try:
+            await communicate.save(str(temp_path))
+        except Exception as error:
+            temp_path.unlink(missing_ok=True)
+            raise SystemExit(
+                f"Online TTS failed on {part_path.name}: {error}\n"
+                "Finished parts are kept; rerun the same command to resume."
+            ) from error
+        parts.finish(part_path)
 
 
 def write_playlist(part_paths: list[Path], output_dir: Path) -> Path:
@@ -365,19 +363,19 @@ async def async_main() -> None:
     if engine == "kokoro":
         if bengali_requested(args.voice, args.ocr_lang):
             raise SystemExit(BENGALI_REFUSAL)
-        try:
-            kokoro_engine.check_installed()
-        except kokoro_engine.KokoroUnavailable as error:
-            raise SystemExit(str(error)) from error
         voice = resolve_kokoro_voice(args.voice)
         try:
+            kokoro_engine.check_installed()
+            kokoro_engine.check_voice(voice)
             speed = kokoro_engine.rate_to_speed(args.rate)
-        except ValueError as error:
+        except (kokoro_engine.KokoroUnavailable, ValueError) as error:
             raise SystemExit(str(error)) from error
         if args.pitch != "+0Hz" or args.volume != "+0%":
             print("Note: --pitch and --volume only apply to the online engine; ignoring them.")
+        settings = f"kokoro|{kokoro_engine.MODEL_FILE}|{voice}|{speed}"
     else:
         voice = args.voice or DEFAULT_VOICE
+        settings = f"edge|{voice}|{args.rate}|{args.pitch}|{args.volume}"
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -402,11 +400,12 @@ async def async_main() -> None:
     chunks = split_into_chunks(text, args.max_chars)
     print(f"Prepared {len(chunks)} audio chunks.")
 
+    part_paths = parts.plan_part_paths(chunks, args.output_dir, settings)
     if engine == "kokoro":
         try:
-            part_paths = kokoro_engine.synthesize_chunks(
+            kokoro_engine.synthesize_chunks(
                 chunks=chunks,
-                output_dir=args.output_dir,
+                part_paths=part_paths,
                 voice=voice,
                 speed=speed,
                 overwrite=args.overwrite,
@@ -414,9 +413,9 @@ async def async_main() -> None:
         except kokoro_engine.KokoroUnavailable as error:
             raise SystemExit(str(error)) from error
     else:
-        part_paths = await synthesize_chunks(
+        await synthesize_chunks(
             chunks=chunks,
-            output_dir=args.output_dir,
+            part_paths=part_paths,
             voice=voice,
             rate=args.rate,
             pitch=args.pitch,
