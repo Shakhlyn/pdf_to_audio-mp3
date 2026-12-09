@@ -85,7 +85,6 @@ Useful options:
 ```bash
 python pdf_to_audiobook_edge.py book.pdf --first-page 10 --last-page 50
 python pdf_to_audiobook_edge.py book.pdf --voice en-US-AriaNeural --no-combine
-python pdf_to_audiobook_edge.py book.pdf --instructions "Narrate like a calm nonfiction audiobook."
 ```
 
 ### Scanned PDFs (OCR)
